@@ -319,8 +319,15 @@ function marketStoreSetting(key) {
   const marketKey = state.market === "MY" ? `malaysia_${key}` : key;
   return state.store[marketKey];
 }
-function storewideSaleApplies(item) {
+function storewideSaleActive() {
   if (!marketStoreSetting("storewide_sale_enabled")) return false;
+  const now = Date.now();
+  const start = Date.parse(marketStoreSetting("storewide_sale_start_at") || "");
+  const end = Date.parse(marketStoreSetting("storewide_sale_end_at") || "");
+  return (!Number.isFinite(start) || now >= start) && (!Number.isFinite(end) || now < end);
+}
+function storewideSaleApplies(item) {
+  if (!storewideSaleActive()) return false;
   const scope = String(marketStoreSetting("storewide_sale_scope") || "all");
   if (scope !== "selected") return true;
   const savedIds = marketStoreSetting("storewide_sale_product_ids");
@@ -580,6 +587,16 @@ function paymentCollectionMapCard(order) {
 function isInstagramOrFacebookBrowser() { return /Instagram|FBAN|FBAV|FB_IAB|FBIOS|FB4A/i.test(navigator.userAgent || ""); }
 function storefrontSessionKey(name) { return `shizuku-${name}-${state.market.toLowerCase()}`; }
 function storeAnnouncementDetails() {
+  if (storewideSaleActive() && marketStoreSetting("storewide_sale_announce")) {
+    const percent = Number(marketStoreSetting("storewide_sale_percent") || 0);
+    const scope = marketStoreSetting("storewide_sale_scope") === "selected" ? "selected items" : "the menu";
+    const end = Date.parse(marketStoreSetting("storewide_sale_end_at") || "");
+    const until = Number.isFinite(end) ? ` until ${new Intl.DateTimeFormat("en-SG", { day:"numeric", month:"short", hour:"numeric", minute:"2-digit", timeZone:state.market === "MY" ? "Asia/Kuala_Lumpur" : "Asia/Singapore" }).format(end)}` : "";
+    const fillSaleCopy = (copy) => copy.replaceAll("{percent}", String(percent)).replaceAll("{scope}", scope).replaceAll("{end}", until);
+    const title = fillSaleCopy(String(marketStoreSetting("storewide_sale_announcement_title") || "").trim() || "A good time for a matcha break 🍵");
+    const message = fillSaleCopy(String(marketStoreSetting("storewide_sale_announcement_message") || "").trim() || "{percent}% off {scope}{end}. Your favourites are waiting—come find your next cup.");
+    return { enabled:true, title, message, promoCode:"", imageUrl:"", promoButton:"", fingerprint:[title,message,marketStoreSetting("storewide_sale_start_at")].join("|") };
+  }
   const title = String(marketStoreSetting("announcement_title") || "").trim();
   const message = String(marketStoreSetting("announcement_message") || "").trim();
   const promoCode = String(marketStoreSetting("announcement_promo_code") || "").trim().toUpperCase();
