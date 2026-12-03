@@ -1458,6 +1458,10 @@ async function saveNotificationSettings() {
   if (!astate.notificationDraft) return;
   const draft = astate.notificationDraft;
   const email = String(draft.recipient_email || "").trim();
+  if (draft.payment_reminder_enabled === true && !String(draft.webhook_url || "").trim()) {
+    alert("Connect the customer email service before enabling payment reminders.");
+    return;
+  }
   if (draft.enabled && !/^\S+@\S+\.\S+$/.test(email)) {
     alert("Please enter a valid Gmail address before turning on alerts.");
     return;
@@ -1493,6 +1497,10 @@ async function saveNotificationSettings() {
     customer_ready_email_subject_template: String(draft.customer_ready_email_subject_template || "").trim(),
     customer_ready_email_heading_template: String(draft.customer_ready_email_heading_template || "").trim(),
     customer_ready_email_message_template: String(draft.customer_ready_email_message_template || "").trim(),
+    payment_reminder_enabled: draft.payment_reminder_enabled === true,
+    payment_reminder_after_minutes: Math.max(5, Math.min(60, Number(draft.payment_reminder_after_minutes || 7))),
+    payment_reminder_subject_template: String(draft.payment_reminder_subject_template || "Your Shizuku Lab order is waiting").trim(),
+    payment_reminder_message_template: String(draft.payment_reminder_message_template || "Hi {customer_name}, your order {order_number} is saved. Complete your payment before {expiry_time} to keep your collection slot.").trim(),
   };
   // Update the existing row so the private webhook secret (configured only in
   // Supabase) is never overwritten by values coming from the browser.
@@ -2218,6 +2226,34 @@ function renderMarketingContactManager() {
   return `<section class="dashboard-card" style="padding:20px;margin-bottom:18px"><div class="dashboard-card-head" style="padding:0 0 16px"><div><h2>${draft.id ? "Edit marketing contact" : "Add marketing contact"}</h2><span>Add a customer who gave you permission outside checkout. This does not create an order.</span></div></div><div class="workspace-preference-grid"><div class="field"><label>Customer name</label><input value="${escapeHtml(draft.customer_name||"")}" oninput="marketingContactDraftField('customer_name',this.value)"></div><div class="field"><label>Email</label><input type="email" value="${escapeHtml(draft.customer_email||"")}" oninput="marketingContactDraftField('customer_email',this.value)"></div><div class="field"><label>Phone / WhatsApp</label><input value="${escapeHtml(draft.customer_phone||"")}" oninput="marketingContactDraftField('customer_phone',this.value)"></div><div class="field"><label>Market</label><input value="${DASHBOARD_MARKET === "MY" ? "Malaysia · MYR" : "Singapore · SGD"}" disabled></div></div><div class="btn-row"><label class="slot" style="margin:0"><input type="checkbox" style="width:auto" ${draft.marketing_email_opt_in!==false?"checked":""} onchange="marketingContactDraftField('marketing_email_opt_in',this.checked)"><span>Email permission</span></label><label class="slot" style="margin:0"><input type="checkbox" style="width:auto" ${draft.marketing_whatsapp_opt_in===true?"checked":""} onchange="marketingContactDraftField('marketing_whatsapp_opt_in',this.checked)"><span>WhatsApp permission</span></label></div><div class="btn-row" style="margin-top:14px"><button class="btn-primary" onclick="saveMarketingContact()">${draft.id ? "Save changes" : "Add customer"}</button>${draft.id?`<button class="btn-secondary" onclick="resetMarketingContactDraft()">Cancel</button>`:""}</div></section>`;
 }
 function renderMembershipSettings() { const s=astate.settingsDraft||{}; return `<section class="dashboard-card" style="padding:20px;margin-bottom:18px"><div class="dashboard-card-head" style="padding:0 0 16px"><div><h2>Membership</h2><span>Keep this ready for a future member programme</span></div><span>${s.membership_enabled===true?"On":"Off"}</span></div><label class="slot"><input type="checkbox" style="width:auto" ${s.membership_enabled===true?"checked":""} onchange="onSettingsField('membership_enabled',this.checked);render()"><span><b>Enable membership</b><br><span class="hint">Turn this on only when you are ready to show membership to customers.</span></span></label><div class="field"><label>Programme name</label><input value="${escapeHtml(s.membership_name||"Shizuku Club")}" oninput="onSettingsField('membership_name',this.value)"></div><div class="field"><label>Description</label><textarea rows="4" oninput="onSettingsField('membership_description',this.value)">${escapeHtml(s.membership_description||"Rewards and member updates, crafted for returning customers.")}</textarea></div><button class="btn-primary" onclick="saveSettings()">Save membership settings</button></section>`; }
+function renderBirthdayVoucherSettings() {
+  const s=astate.settingsDraft||{};
+  const marketFields=[
+    {market:"SG",prefix:"birthday_voucher_sg",currency:"SGD",amountDefault:5},
+    {market:"MY",prefix:"birthday_voucher_my",currency:"MYR",amountDefault:5},
+  ];
+  const cards=marketFields.map(({market,prefix,currency,amountDefault})=>{
+    const enabled=s[`${prefix}_enabled`]===true;
+    return `<section class="dashboard-card" style="padding:18px"><div class="dashboard-card-head" style="padding:0 0 12px"><h3>${market} · ${currency}</h3><span>${enabled?"On":"Off"}</span></div><label class="slot"><input type="checkbox" style="width:auto" ${enabled?"checked":""} onchange="onSettingsField('${prefix}_enabled',this.checked);render()"><span><b>Birthday voucher enabled</b></span></label><div class="field"><label>Voucher value (${currency})</label><input type="number" min="0.01" step="0.01" value="${escapeHtml(s[`${prefix}_amount`]??amountDefault)}" oninput="onSettingsField('${prefix}_amount',this.value)"></div><div class="field"><label>Valid for (days)</label><input type="number" min="1" max="90" step="1" value="${escapeHtml(s[`${prefix}_valid_days`]??30)}" oninput="onSettingsField('${prefix}_valid_days',this.value)"></div></section>`;
+  }).join("");
+  return `<section class="dashboard-card" style="padding:20px;margin-bottom:18px"><div class="dashboard-card-head" style="padding:0 0 14px"><div><h2>Birthday vouchers</h2><span>Set separate voucher values and expiry periods for Singapore and Malaysia.</span></div></div><div class="dashboard-grid" style="grid-template-columns:repeat(2,minmax(0,1fr));gap:14px">${cards}</div><div class="hint" style="text-align:left;margin:12px 0">Customers are asked for month and day only after opting in to marketing emails. A personal code is sent once a year; first connect the customer email service.</div><button class="btn-primary" onclick="saveBirthdayVoucherSettings()">Save birthday voucher settings</button></section>`;
+}
+async function saveBirthdayVoucherSettings() {
+  if (!astate.settings || !astate.settingsDraft) return alert("Store settings are unavailable.");
+  const s=astate.settingsDraft,fields={};
+  for (const market of ["sg","my"]) {
+    const prefix=`birthday_voucher_${market}`;
+    const amount=Number(s[`${prefix}_amount`]??5),days=Number(s[`${prefix}_valid_days`]??30),enabled=s[`${prefix}_enabled`]===true;
+    if (!Number.isFinite(amount)||amount<=0||amount>1000) return alert(`${market.toUpperCase()}: enter a voucher amount greater than 0 and no more than 1,000.`);
+    if (!Number.isInteger(days)||days<1||days>90) return alert(`${market.toUpperCase()}: voucher validity must be 1–90 days.`);
+    if (enabled && !String(astate.notificationSettings?.webhook_url||"").trim()) return alert("Connect the customer email service in Notifications before enabling birthday vouchers.");
+    fields[`${prefix}_enabled`]=enabled;fields[`${prefix}_amount`]=amount;fields[`${prefix}_valid_days`]=days;
+  }
+  if (window.SLOW_STUDIO_DEMO_MODE) { Object.assign(astate.settings,fields);Object.assign(astate.settingsDraft,fields);render();return alert("Birthday voucher settings saved in this browser only."); }
+  const {data,error}=await db.from("store_settings").update(fields).eq("id",astate.settings.id).select().single();
+  if(error)return alert("Could not save birthday voucher settings: "+error.message);
+  astate.settings=data;astate.settingsDraft={...data};render();alert("Birthday voucher settings saved. The vouchers will go only to opted-in customers.");
+}
 function renderMarketingTab() { return renderMembershipSettings() + renderMarketingContactManager() + renderMarketingCampaigns(); }
 function renderDashboardTab() {
   const stats = dashboardStats();
@@ -5169,7 +5205,7 @@ renderMarketingTab = function () {
   const tabs = `<div class="ui-tabs"><button class="${section==="contacts"?"active":""}" onclick="setAdminViewState('marketingSection','contacts')">Contacts</button><button class="${section==="campaigns"?"active":""}" onclick="setAdminViewState('marketingSection','campaigns')">Campaigns</button><button class="${section==="consent"?"active":""}" onclick="setAdminViewState('marketingSection','consent')">Consent</button></div>`;
   if (section === "contacts") return tabs + renderMarketingContactManager();
   if (section === "campaigns") return tabs + renderCartUpsellCampaign() + renderMarketingCampaigns();
-  return tabs + Accordion("Checkout marketing consent",renderMembershipSettings(),true,"Customer opt-in settings");
+  return tabs + Accordion("Checkout marketing consent",renderMembershipSettings(),false,"Customer opt-in settings") + renderBirthdayVoucherSettings();
 };
 
 const renderNotificationsTabBeforeSimplification = renderNotificationsTab;
@@ -5180,7 +5216,8 @@ renderNotificationsTab = function () {
   if(section==="seller")return tabs+AdminSection("Seller alerts",`<div class="field"><label>Send alerts to</label><input type="email" value="${escapeHtml(n.recipient_email||"")}" oninput="onNotificationField('recipient_email',this.value)"></div>${Toggle(n.enabled!==false,"Email notifications",`onNotificationField('enabled',this.checked)`,"Master switch for owner alerts")}${Toggle(n.alert_new_order!==false,"New order",`onNotificationField('alert_new_order',this.checked)`)}${Toggle(n.alert_payment_proof!==false,"Payment proof uploaded",`onNotificationField('alert_payment_proof',this.checked)`)}${Toggle(n.alert_live_chat!==false,"Customer live chat",`onNotificationField('alert_live_chat',this.checked)`)}`)+Accordion("Advanced integration",`<div class="field"><label>Google Apps Script web app URL</label><input value="${escapeHtml(n.webhook_url||"")}" oninput="onNotificationField('webhook_url',this.value)"></div>`,false,"Only needed when reconnecting the email service")+save;
   if(section==="log")return tabs+AdminSection("Delivery log",`<div id="notification-delivery-log" class="ui-empty">Loading delivery activity…</div>`,"Queued, sent and failed emails",`<button class="btn-secondary" onclick="loadNotificationDeliveryLog()">Refresh</button>`);
   const emailBlock=(number,title,prefix,enabled=true)=>Accordion(`Email ${number} · ${title}`,`${number===3?Toggle(n.customer_ready_email_enabled!==false,"Send automatically when status is Ready for Collection",`onNotificationField('customer_ready_email_enabled',this.checked)`):""}<div class="field"><label>Subject</label><input value="${escapeHtml(n[`${prefix}_subject_template`]||"")}" oninput="onNotificationField('${prefix}_subject_template',this.value)"></div><div class="field"><label>Heading</label><input value="${escapeHtml(n[`${prefix}_heading_template`]||"")}" oninput="onNotificationField('${prefix}_heading_template',this.value)"></div><div class="field"><label>Message</label><textarea rows="4" oninput="onNotificationField('${prefix}_message_template',this.value)">${escapeHtml(n[`${prefix}_message_template`]||"")}</textarea></div><div class="hint" style="text-align:left">Variables: {customer_name}, {order_number}, {date}, {time}, {collection_point}, {total}</div>`,number===1,enabled?"Active":"Off");
-  return tabs+AdminSection("Customer order emails",`${Toggle(n.customer_email_enabled!==false,"Automatic customer emails",`onNotificationField('customer_email_enabled',this.checked)`,"Payment review, confirmed and ready updates")}${emailBlock(1,"Payment under review","payment_review_email")}${emailBlock(2,"Order confirmed","customer_email")}${emailBlock(3,"Ready for collection","customer_ready_email")}${Accordion("WhatsApp confirmation",`${Toggle(s.whatsapp_confirmation_enabled!==false,"Show WhatsApp button on confirmed orders",`onSettingsField('whatsapp_confirmation_enabled',this.checked)`)}<div class="field"><label>Message</label><textarea rows="5" oninput="onSettingsField('whatsapp_confirmation_template',this.value)">${escapeHtml(s.whatsapp_confirmation_template||DEFAULT_WHATSAPP_CONFIRMATION_TEMPLATE)}</textarea></div>`,false,"Optional manual customer message")}`)+save;
+  const reminder=Accordion("Unpaid order reminder",`${Toggle(n.payment_reminder_enabled===true,"Send one reminder for unpaid online orders",`onNotificationField('payment_reminder_enabled',this.checked)` ,"Only emails customers who entered an email and have not submitted payment proof. Off by default.")}<div class="field"><label>Send after (minutes)</label><input type="number" min="5" max="60" step="1" value="${escapeHtml(n.payment_reminder_after_minutes||7)}" oninput="onNotificationField('payment_reminder_after_minutes',this.value)"></div><div class="field"><label>Email subject</label><input value="${escapeHtml(n.payment_reminder_subject_template||"Your Shizuku Lab order is waiting")}" oninput="onNotificationField('payment_reminder_subject_template',this.value)"></div><div class="field"><label>Email message</label><textarea rows="4" oninput="onNotificationField('payment_reminder_message_template',this.value)">${escapeHtml(n.payment_reminder_message_template||"Hi {customer_name}, your order {order_number} is saved. Complete your payment before {expiry_time} to keep your collection slot.")}</textarea></div><div class="hint" style="text-align:left">This sends once, while the payment window is still open. Available details: {customer_name}, {order_number}, {expiry_time}.</div>`,false,"A single reminder before the payment hold expires");
+  return tabs+AdminSection("Customer order emails",`${Toggle(n.customer_email_enabled!==false,"Automatic customer emails",`onNotificationField('customer_email_enabled',this.checked)`,"Payment review, confirmed and ready updates")}${emailBlock(1,"Payment under review","payment_review_email")}${emailBlock(2,"Order confirmed","customer_email")}${emailBlock(3,"Ready for collection","customer_ready_email")}${reminder}${Accordion("WhatsApp confirmation",`${Toggle(s.whatsapp_confirmation_enabled!==false,"Show WhatsApp button on confirmed orders",`onSettingsField('whatsapp_confirmation_enabled',this.checked)`)}<div class="field"><label>Message</label><textarea rows="5" oninput="onSettingsField('whatsapp_confirmation_template',this.value)">${escapeHtml(s.whatsapp_confirmation_template||DEFAULT_WHATSAPP_CONFIRMATION_TEMPLATE)}</textarea></div>`,false,"Optional manual customer message")}`)+save;
 };
 
 const renderThemeDesignTabBeforeSimplification = renderThemeDesignTab;

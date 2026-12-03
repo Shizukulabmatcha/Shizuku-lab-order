@@ -241,7 +241,7 @@ const state = {
     malaysia_delivery_areas: "",
     malaysia_delivery_instructions: "",
   },
-  form: { name: "", phone: "", email: "", instagram: "", pickupDate: "", slotId: "", collectionPoint: "", fulfilmentMethod: "collection", deliveryAddress: {}, notes: "", promoCode: "", referralCode: "", marketingOptIn: false },
+  form: { name: "", phone: "", email: "", instagram: "", pickupDate: "", slotId: "", collectionPoint: "", fulfilmentMethod: "collection", deliveryAddress: {}, notes: "", promoCode: "", referralCode: "", marketingOptIn: false, birthdayMonth: "", birthdayDay: "" },
   promo: null,
   promoMsg: "",
   checkoutDiscountOpen: false,
@@ -1964,6 +1964,8 @@ async function submitOrder() {
     marketing_whatsapp_opt_in: Boolean(!POPUP_LINK_PRODUCT_IDS && f.marketingOptIn && state.store.marketing_whatsapp_enabled === true),
     marketing_consent_text: !POPUP_LINK_PRODUCT_IDS && f.marketingOptIn ? String(state.store.marketing_opt_in_label || "Keep me in the loop about monthly opening dates, new drinks and special offers.") : null,
     marketing_consent_at: !POPUP_LINK_PRODUCT_IDS && f.marketingOptIn ? new Date().toISOString() : null,
+    birthday_month: !POPUP_LINK_PRODUCT_IDS && f.marketingOptIn && f.birthdayMonth && f.birthdayDay ? Number(f.birthdayMonth) : null,
+    birthday_day: !POPUP_LINK_PRODUCT_IDS && f.marketingOptIn && f.birthdayMonth && f.birthdayDay ? Number(f.birthdayDay) : null,
   };
   if (state.customerId) orderPayload.customer_id = state.customerId;
   if (state.promo?.kind === "referral") {
@@ -2682,6 +2684,15 @@ function renderCheckoutDiscount(canRefer, f) {
   }
   return `<div class="field" style="margin-top:15px;">${header}<div id="checkout-discount-options" style="border:1px solid var(--line);border-top:0;border-radius:0 0 12px 12px;background:var(--card);padding:14px;">${content}${state.promoMsg ? `<div class="ref-note">${escapeHtml(state.promoMsg)}</div>` : ""}</div></div>`;
 }
+function renderBirthdaySignup() {
+  const f=state.form, settingKey=`birthday_voucher_${state.market.toLowerCase()}_enabled`;
+  if (POPUP_LINK_PRODUCT_IDS || !f.marketingOptIn || state.store.marketing_opt_in_enabled===false || state.store[settingKey]!==true) return "";
+  const months=Array.from({length:12},(_,i)=>`<option value="${i+1}" ${Number(f.birthdayMonth)===i+1?"selected":""}>${new Date(2000,i,1).toLocaleString("en",{month:"long"})}</option>`).join("");
+  const month=Number(f.birthdayMonth), dayCount=month===2?29:[4,6,9,11].includes(month)?30:31;
+  const days=Array.from({length:dayCount},(_,i)=>`<option value="${i+1}" ${Number(f.birthdayDay)===i+1?"selected":""}>${i+1}</option>`).join("");
+  const birthdayHint=f.email.trim()?"We’ll use this to prepare your birthday voucher. No year needed.":"Add your email above if you’d like to receive the birthday voucher. No year needed.";
+  return `<div class="field" style="margin-top:-8px"><label>Birthday · optional</label><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><select aria-label="Birthday month" onchange="setBirthdayMonth(this.value)"><option value="">Month</option>${months}</select><select aria-label="Birthday day" onchange="onFormInput('birthdayDay',this.value)"><option value="">Day</option>${days}</select></div><div class="hint" style="text-align:left;margin-top:5px">${birthdayHint}</div></div>`;
+}
 function renderCheckout() {
   const f = state.form;
   if(isRitualRedemptionMode())return renderRitualRedemptionCheckout();
@@ -2725,6 +2736,7 @@ function renderCheckout() {
       ${state.store.show_checkout_notes === false ? "" : `<div class="field"><label>${tr("notes")}</label><textarea id="f-notes" rows="2" placeholder="Less ice, allergies, etc." oninput="onFormInput('notes', this.value)">${escapeHtml(f.notes)}</textarea></div>`}
       ${renderCheckoutDiscount(canRefer, f)}
       ${POPUP_LINK_PRODUCT_IDS || state.store.marketing_opt_in_enabled === false ? "" : `<label class="slot" style="align-items:flex-start;cursor:pointer;margin:10px 0 16px;"><input type="checkbox" style="width:auto;margin-top:3px;accent-color:var(--matcha);" ${f.marketingOptIn ? "checked" : ""} onchange="onFormInput('marketingOptIn',this.checked)"><span><b>${escapeHtml(state.store.marketing_checkout_heading || "Shizuku updates")}</b><br>${escapeHtml(state.store.marketing_opt_in_label || "Keep me in the loop about monthly opening dates, new drinks and special offers.")}<br><span class="hint" style="text-align:left;margin-top:5px;display:block;">${escapeHtml(state.store.marketing_opt_in_help_text || "Occasional Shizuku Lab updates by email. You can opt out anytime.")}</span></span></label>`}
+      ${renderBirthdaySignup()}
       <div class="summary-card">
         ${cartLines().map((line) => `
           <div class="row"><span class="label">${escapeHtml(line.productName)} × ${line.qty}</span><span>${money(line.unitPrice * line.qty)}</span></div>
@@ -2767,7 +2779,9 @@ function renderCheckoutButtonState() {
 
 function onFormInput(key, value) {
   state.form[key] = value;
+  if (key === "marketingOptIn" && !value) { state.form.birthdayMonth = ""; state.form.birthdayDay = ""; }
   if (state.screen !== "checkout") return;
+  if (key === "marketingOptIn" || key === "birthdayDay") { render(); return; }
   if (key === "fulfilmentMethod") {
     // Collection and self delivery render different required fields. Re-render
     // immediately so the selected button, labels and address/collection fields
@@ -2780,6 +2794,12 @@ function onFormInput(key, value) {
   }
   renderCheckoutButtonState();
   if (key === "slotId") render();
+}
+function setBirthdayMonth(value) {
+  state.form.birthdayMonth=value;
+  const month=Number(value), max=month===2?29:[4,6,9,11].includes(month)?30:31;
+  if (Number(state.form.birthdayDay)>max) state.form.birthdayDay="";
+  render();
 }
 function onPickupDateChange(date) {
   state.form.pickupDate = date;
