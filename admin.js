@@ -3396,15 +3396,27 @@ async function saveMatchaCreditVoucher(id) {
   await refreshMatchaCreditVouchers();
   alert("Credit voucher updated. Amount changes preserve credit already used.");
 }
+async function voidMatchaCreditVoucher(id) {
+  const voucher=(astate.matchaCreditVouchers||[]).find(v=>String(v.id)===String(id));
+  if(!voucher)return;
+  if(!confirm(`Void unused voucher ${voucher.code}? It will be kept in the record and cannot be used at checkout.`))return;
+  astate.matchaCreditVoucherSaving=true;render();
+  const {error}=await db.rpc("admin_void_shizuku_matcha_credit_voucher",{p_voucher_id:id,p_reason:"Voided by admin"});
+  astate.matchaCreditVoucherSaving=false;
+  if(error){render();return alert("Could not void this voucher: "+error.message);}
+  await refreshMatchaCreditVouchers();
+  alert("Voucher voided. Its record is kept for tracking.");
+}
 function renderMatchaCreditVouchers(){
   const vouchers=astate.matchaCreditVouchers||[];
   const rows=vouchers.map(v=>{
-    const status=Number(v.balance)<=0?"Used up":new Date(v.expires_at)<=new Date()?"Expired":"Active";
+    const status=v.voided_at?"Voided":Number(v.balance)<=0?"Used up":new Date(v.expires_at)<=new Date()?"Expired":"Active";
+    const canVoid=!v.voided_at&&!v.claimed_phone&&Number(v.balance)===Number(v.original_amount)&&Number(v.total_redeemed||0)===0;
     const redemptions=Array.isArray(v.redemptions)?v.redemptions:[];
     const history=redemptions.length?`<details style="margin-top:7px"><summary>${redemptions.length} redemption${redemptions.length===1?"":"s"} · $${Number(v.total_redeemed||0).toFixed(2)} used</summary><div class="hint" style="text-align:left">${redemptions.map(x=>`${escapeHtml(x.order_number||`Order ${x.order_id}`)} · ${escapeHtml(x.phone||"")} · $${Number(x.amount||0).toFixed(2)} · ${escapeHtml(x.created_at?new Date(x.created_at).toLocaleString("en-SG"):"")}`).join("<br>")}</div></details>`:"<small>No redemptions yet</small>";
-    return `<tr><td><b>${escapeHtml(v.code)}</b><br><small>${escapeHtml(v.claimed_phone||"Not claimed")}</small>${history}</td><td><span>${escapeHtml(status)}</span><br><small>$${Number(v.balance||0).toFixed(2)} remaining</small></td><td><input id="matcha-credit-amount-${escapeHtml(v.id)}" type="number" min="0.01" max="1000" step="0.01" value="${Number(v.original_amount||0).toFixed(2)}" style="width:115px;margin:0"></td><td><input id="matcha-credit-expiry-${escapeHtml(v.id)}" type="date" value="${escapeHtml(String(v.expires_at||"").slice(0,10))}" style="width:160px;margin:0"></td><td><button class="btn-secondary" ${astate.matchaCreditVoucherSaving?"disabled":""} onclick="saveMatchaCreditVoucher('${escapeHtml(v.id)}')">Save</button></td></tr>`;
+    return `<tr><td><b>${escapeHtml(v.code)}</b><br><small>${escapeHtml(v.claimed_phone||"Not claimed")}</small>${history}</td><td><span>${escapeHtml(status)}</span><br><small>$${Number(v.balance||0).toFixed(2)} remaining</small></td><td><input id="matcha-credit-amount-${escapeHtml(v.id)}" type="number" min="0.01" max="1000" step="0.01" value="${Number(v.original_amount||0).toFixed(2)}" style="width:115px;margin:0" ${v.voided_at?"disabled":""}></td><td><input id="matcha-credit-expiry-${escapeHtml(v.id)}" type="date" value="${escapeHtml(String(v.expires_at||"").slice(0,10))}" style="width:160px;margin:0" ${v.voided_at?"disabled":""}></td><td><div style="display:flex;gap:6px;align-items:center"><button class="btn-secondary" ${astate.matchaCreditVoucherSaving||v.voided_at?"disabled":""} onclick="saveMatchaCreditVoucher('${escapeHtml(v.id)}')">Save</button>${canVoid?`<button class="btn-secondary" style="color:#a33" ${astate.matchaCreditVoucherSaving?"disabled":""} onclick="voidMatchaCreditVoucher('${escapeHtml(v.id)}')">Void</button>`:""}</div></td></tr>`;
   }).join("");
-  return `<section class="dashboard-card" style="padding:18px 20px;margin-bottom:18px"><div class="dashboard-card-head" style="padding:0 0 10px"><div><h2>Credit vouchers</h2><span>Track balances and redemptions; change a voucher’s face value or expiry.</span></div><button class="btn-secondary" onclick="refreshMatchaCreditVouchers()">Refresh</button></div>${astate.matchaCreditVouchersLoaded?`<div style="overflow:auto"><table class="admin-table"><thead><tr><th>Voucher / customer</th><th>Status / balance</th><th>Amount (SGD)</th><th>Expiry date</th><th></th></tr></thead><tbody>${rows||`<tr><td colspan="5">No vouchers yet.</td></tr>`}</tbody></table></div>`:`<div class="hint" style="text-align:left">Load vouchers to view balances and payment history.</div><button class="btn-secondary" onclick="refreshMatchaCreditVouchers()">Load credit vouchers</button>`}</section>`;
+  return `<section class="dashboard-card" style="padding:18px 20px;margin-bottom:18px"><div class="dashboard-card-head" style="padding:0 0 10px"><div><h2>Credit vouchers</h2><span>Track balances and redemptions; change a voucher’s face value or expiry. Void is available only for unclaimed, unused vouchers.</span></div><button class="btn-secondary" onclick="refreshMatchaCreditVouchers()">Refresh</button></div>${astate.matchaCreditVouchersLoaded?`<div style="overflow:auto"><table class="admin-table"><thead><tr><th>Voucher / customer</th><th>Status / balance</th><th>Amount (SGD)</th><th>Expiry date</th><th>Actions</th></tr></thead><tbody>${rows||`<tr><td colspan="5">No vouchers yet.</td></tr>`}</tbody></table></div>`:`<div class="hint" style="text-align:left">Load vouchers to view balances and payment history.</div><button class="btn-secondary" onclick="refreshMatchaCreditVouchers()">Load credit vouchers</button>`}</section>`;
 }
 async function copyMatchaGiveawayCodes(){
   const codes=astate.matchaGiveawayCodes||[];if(!codes.length)return;

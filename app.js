@@ -241,9 +241,10 @@ const state = {
     malaysia_delivery_areas: "",
     malaysia_delivery_instructions: "",
   },
-  form: { name: "", phone: "", email: "", instagram: "", pickupDate: "", slotId: "", collectionPoint: "", fulfilmentMethod: "collection", deliveryAddress: {}, notes: "", promoCode: "", referralCode: "", marketingOptIn: false, birthdayMonth: "", birthdayDay: "" },
+  form: { name: "", phone: "", email: "", instagram: "", pickupDate: "", slotId: "", collectionPoint: "", fulfilmentMethod: "collection", deliveryAddress: {}, notes: "", promoCode: "", referralCode: "", marketingOptIn: false, birthdayMonthYear: "" },
   promo: null,
   promoMsg: "",
+  creditVoucher: { code: "", balance: 0, message: "" },
   checkoutDiscountOpen: false,
   checkoutDiscountChoice: "referral",
   payment: { transactionReference: "", proofFile: null, expiresAt: null },
@@ -1414,7 +1415,8 @@ function promoDiscountAmount(promo) {
 }
 function orderTotal() {
   const discount = promoDiscountAmount(state.promo);
-  return Math.max(0, cartTotal() - discount + selfDeliveryFee());
+  const voucherCredit = Math.min(Math.max(0,Number(state.creditVoucher?.balance||0)),Math.max(0,cartTotal()-discount));
+  return Math.max(0, cartTotal() - discount - voucherCredit + selfDeliveryFee());
 }
 function isMalaysiaSelfDelivery() {
   return state.market === "MY" && state.store.malaysia_self_delivery_enabled === true && state.form.fulfilmentMethod === "delivery" && cartB2BType() === "drinks" && !cartIsRitualPassOnly();
@@ -1719,6 +1721,7 @@ function referralAppliedMessage(referral) {
     : `Your earned referral credit — up to ${money(referral.amount)} off.`;
 }
 async function applyPromoCode() {
+  if (state.creditVoucher?.balance) { state.promo = null; state.promoMsg = "A Matcha credit voucher cannot be combined with a promo or referral code."; render(); return; }
   if (partnerModeActive()) { state.promo = null; state.promoMsg = "Partner member pricing cannot be combined with promo codes."; render(); return; }
   const code = (state.form.promoCode || "").trim().toUpperCase();
   if (!code) { state.promoMsg = "Please enter a promo code."; render(); return; }
@@ -1784,6 +1787,7 @@ async function applyPromoCode() {
   }
 }
 async function applyReferralCode() {
+  if (state.creditVoucher?.balance) { state.promo = null; state.promoMsg = "A Matcha credit voucher cannot be combined with a promo or referral code."; render(); return; }
   const code = String(state.form.referralCode || "").trim();
   if (!code) { state.promoMsg = "Please enter your friend's referral code."; render(); return; }
   if (!/^(?:SHZ[A-F0-9]{9}|@?[A-Z0-9._]{2,30})$/i.test(code)) { state.promoMsg = "Check the Instagram name or referral code and try again."; render(); return; }
@@ -1808,6 +1812,19 @@ async function applyReferralCode() {
   render();
 }
 function removePromoCode() { state.promo = null; state.promoMsg = ""; state.form.promoCode = ""; state.form.referralCode = ""; render(); }
+async function applyMatchaCreditVoucher() {
+  const code=String(state.creditVoucher?.code||"").trim().toUpperCase();
+  if(state.market!=="SG"||POPUP_LINK_PRODUCT_IDS||state.popupMenu)return alert("Matcha credit vouchers can be used on regular Singapore drink orders.");
+  if(state.promo)return alert("Remove your promo or referral code before applying a Matcha credit voucher.");
+  if(!isValidPhone(state.form.phone))return alert("Enter your Singapore phone number first.");
+  if(!code)return alert("Enter your credit voucher number.");
+  if(!await ensureCustomerSession())return alert("Please refresh the store and try again.");
+  const {data,error}=await db.rpc("check_shizuku_matcha_credit_voucher",{p_code:code,p_phone:normalisePhone(state.form.phone),p_market_code:"SG"});
+  if(error||!data)return alert(error?.message||"Could not check this credit voucher.");
+  state.creditVoucher={code:data.code,balance:Number(data.balance||0),message:`${money(data.balance)} credit available · unused balance stays on this voucher.`};
+  render();
+}
+function removeMatchaCreditVoucher(){state.creditVoucher={code:"",balance:0,message:""};render();}
 function toggleCheckoutDiscount() { state.checkoutDiscountOpen = !state.checkoutDiscountOpen; render(); }
 function chooseCheckoutDiscount(choice) {
   state.checkoutDiscountChoice = choice === "promo" ? "promo" : "referral";
@@ -1899,6 +1916,7 @@ async function submitOrder() {
   if(type==='mixed'){alert('B2B products need to be ordered separately from drinks.');return;}
   if(isB2B&&ShizukuB2B.addressError(b2bAddress(),state.market)){alert(ShizukuB2B.addressError(b2bAddress(),state.market));return;}
   if (!f.name.trim()) { alert("Please enter your name."); return; }
+  if (f.birthdayMonthYear && (!/^(0[1-9]|1[0-2])\/\d{4}$/.test(f.birthdayMonthYear) || Number(f.birthdayMonthYear.slice(3)) < 1900 || Number(f.birthdayMonthYear.slice(3)) > new Date().getFullYear())) { alert("Enter your birthday as MM/YYYY, for example 04/1995."); return; }
   if (!isValidPhone(f.phone)) { alert(state.market === "MY" ? "Please enter a valid Malaysia mobile number (for example, 0121234567 or +60121234567)." : "Please enter a valid Singapore phone number (for example, 91234567)."); return; }
   if (isRitualPass && !/^\S+@\S+\.\S+$/.test(f.email.trim())) { alert("Please enter the email address for your Matcha Pass."); return; }
   if (state.store.show_checkout_email !== false && f.email && !/^\S+@\S+\.\S+$/.test(f.email.trim())) { alert("Please enter a valid email address, or leave it blank."); return; }
@@ -1931,6 +1949,7 @@ async function submitOrder() {
   }
   const slot = state.slots.find((item) => item.id === f.slotId);
   if (!isB2B && !isRitualPass && !slot && !state.popupMenu) { alert("Please select a valid pickup slot."); return; }
+  if (state.creditVoucher?.balance && (state.market!=="SG" || state.popupMenu || POPUP_LINK_PRODUCT_IDS || partnerModeActive() || isB2B || isRitualPass || isSelfDelivery)) { alert("Matcha credit vouchers can only be used on regular Singapore drink orders."); return; }
 
   const orderNumber = uidCode();
   const total = orderTotal();
@@ -1964,8 +1983,10 @@ async function submitOrder() {
     marketing_whatsapp_opt_in: Boolean(!POPUP_LINK_PRODUCT_IDS && f.marketingOptIn && state.store.marketing_whatsapp_enabled === true),
     marketing_consent_text: !POPUP_LINK_PRODUCT_IDS && f.marketingOptIn ? String(state.store.marketing_opt_in_label || "Keep me in the loop about monthly opening dates, new drinks and special offers.") : null,
     marketing_consent_at: !POPUP_LINK_PRODUCT_IDS && f.marketingOptIn ? new Date().toISOString() : null,
-    birthday_month: !POPUP_LINK_PRODUCT_IDS && f.marketingOptIn && f.birthdayMonth && f.birthdayDay ? Number(f.birthdayMonth) : null,
-    birthday_day: !POPUP_LINK_PRODUCT_IDS && f.marketingOptIn && f.birthdayMonth && f.birthdayDay ? Number(f.birthdayDay) : null,
+    birthday_month: !POPUP_LINK_PRODUCT_IDS && f.marketingOptIn && /^(0[1-9]|1[0-2])\/\d{4}$/.test(f.birthdayMonthYear) ? Number(f.birthdayMonthYear.slice(0, 2)) : null,
+    birthday_year: !POPUP_LINK_PRODUCT_IDS && f.marketingOptIn && /^(0[1-9]|1[0-2])\/\d{4}$/.test(f.birthdayMonthYear) ? Number(f.birthdayMonthYear.slice(3)) : null,
+    birthday_day: null,
+    credit_voucher_code: !POPUP_LINK_PRODUCT_IDS && !state.popupMenu && state.market==="SG" && Number(state.creditVoucher?.balance||0)>0 ? (state.creditVoucher.code||null) : null,
   };
   if (state.customerId) orderPayload.customer_id = state.customerId;
   if (state.promo?.kind === "referral") {
@@ -2019,7 +2040,9 @@ async function submitOrder() {
       const {data:saved,error}=await db.rpc("create_shizuku_popup_order",{p_order:{...orderPayload,regular_order:true,promo_code:state.promo?.code||null,promo_kind:state.promo?.kind||"promo"},p_items:items});
       if(error)throw error;
       state.lastOrder={...saved,items:cartLines().map(line=>({...line})),slot};
-      state.screen="payment";savePendingPayment();render();
+      if(saved.payment_status==="paid"){state.screen="confirmation";state.cart={};saveCart();clearPendingPayment();}
+      else {state.screen="payment";savePendingPayment();}
+      render();
     }catch(error){alert(`Could not place your order: ${error.message||error}`);}
     return;
   }
@@ -2686,12 +2709,11 @@ function renderCheckoutDiscount(canRefer, f) {
 }
 function renderBirthdaySignup() {
   const f=state.form, settingKey=`birthday_voucher_${state.market.toLowerCase()}_enabled`;
-  if (POPUP_LINK_PRODUCT_IDS || !f.marketingOptIn || state.store.marketing_opt_in_enabled===false || state.store[settingKey]!==true) return "";
-  const months=Array.from({length:12},(_,i)=>`<option value="${i+1}" ${Number(f.birthdayMonth)===i+1?"selected":""}>${new Date(2000,i,1).toLocaleString("en",{month:"long"})}</option>`).join("");
-  const month=Number(f.birthdayMonth), dayCount=month===2?29:[4,6,9,11].includes(month)?30:31;
-  const days=Array.from({length:dayCount},(_,i)=>`<option value="${i+1}" ${Number(f.birthdayDay)===i+1?"selected":""}>${i+1}</option>`).join("");
-  const birthdayHint=f.email.trim()?"We’ll use this to prepare your birthday voucher. No year needed.":"Add your email above if you’d like to receive the birthday voucher. No year needed.";
-  return `<div class="field" style="margin-top:-8px"><label>Birthday · optional</label><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><select aria-label="Birthday month" onchange="setBirthdayMonth(this.value)"><option value="">Month</option>${months}</select><select aria-label="Birthday day" onchange="onFormInput('birthdayDay',this.value)"><option value="">Day</option>${days}</select></div><div class="hint" style="text-align:left;margin-top:5px">${birthdayHint}</div></div>`;
+  if (POPUP_LINK_PRODUCT_IDS || partnerModeActive() || state.store.marketing_opt_in_enabled===false || state.store[settingKey]!==true) return "";
+  const birthdayHint=f.marketingOptIn
+    ? (f.email.trim()?"We’ll email your birthday-month voucher to the address above.":"Add your email above to receive your birthday-month voucher.")
+    : "Tick the email updates box above if you’d like to receive a birthday voucher.";
+  return `<div class="field" style="margin-top:-8px"><label for="f-birthday-month-year">Birthday month and year · optional</label><input id="f-birthday-month-year" type="text" inputmode="numeric" autocomplete="bday" maxlength="7" placeholder="MM/YYYY" value="${escapeHtml(f.birthdayMonthYear)}" oninput="onFormInput('birthdayMonthYear',this.value.replace(/[^0-9/]/g,'').slice(0,7))"><div class="hint" style="text-align:left;margin-top:5px">${birthdayHint}</div></div>`;
 }
 function renderCheckout() {
   const f = state.form;
@@ -2735,6 +2757,7 @@ function renderCheckout() {
 `}
       ${state.store.show_checkout_notes === false ? "" : `<div class="field"><label>${tr("notes")}</label><textarea id="f-notes" rows="2" placeholder="Less ice, allergies, etc." oninput="onFormInput('notes', this.value)">${escapeHtml(f.notes)}</textarea></div>`}
       ${renderCheckoutDiscount(canRefer, f)}
+      ${state.market==="SG"&&!POPUP_LINK_PRODUCT_IDS&&!state.popupMenu&&!isB2B&&!isRitualPass&&!partnerModeActive()&&!isSelfDelivery?`<section class="summary-card" style="margin:16px 0"><b>Payment · Matcha credit voucher</b><div class="hint" style="text-align:left;margin:5px 0 12px">Enter the voucher before placing your order. We’ll deduct it from the total before creating your PayNow QR.</div>${state.creditVoucher?.balance?`<div class="ref-note">${escapeHtml(state.creditVoucher.message)}<button class="link-danger" style="margin-left:8px" onclick="removeMatchaCreditVoucher()">Remove</button></div>`:`<div style="display:flex;gap:8px"><input id="matcha-credit-voucher-code" aria-label="Matcha credit voucher number" value="${escapeHtml(state.creditVoucher?.code||"")}" placeholder="Enter credit voucher number" style="flex:1;min-width:0;text-transform:uppercase" oninput="state.creditVoucher.code=this.value.toUpperCase()"><button type="button" class="btn-primary" style="flex:none;padding:0 18px" onclick="applyMatchaCreditVoucher()">Apply</button></div>${state.creditVoucher?.message?`<div class="ref-note">${escapeHtml(state.creditVoucher.message)}</div>`:""}`}</section>`:""}
       ${POPUP_LINK_PRODUCT_IDS || state.store.marketing_opt_in_enabled === false ? "" : `<label class="slot" style="align-items:flex-start;cursor:pointer;margin:10px 0 16px;"><input type="checkbox" style="width:auto;margin-top:3px;accent-color:var(--matcha);" ${f.marketingOptIn ? "checked" : ""} onchange="onFormInput('marketingOptIn',this.checked)"><span><b>${escapeHtml(state.store.marketing_checkout_heading || "Shizuku updates")}</b><br>${escapeHtml(state.store.marketing_opt_in_label || "Keep me in the loop about monthly opening dates, new drinks and special offers.")}<br><span class="hint" style="text-align:left;margin-top:5px;display:block;">${escapeHtml(state.store.marketing_opt_in_help_text || "Occasional Shizuku Lab updates by email. You can opt out anytime.")}</span></span></label>`}
       ${renderBirthdaySignup()}
       <div class="summary-card">
@@ -2747,6 +2770,7 @@ function renderCheckout() {
           }</div>` : ""}
         `).join("")}
         ${state.promo ? `<div class="row"><span class="label">Discount (${escapeHtml(state.promo.code)})</span><span>-${money(promoDiscountAmount(state.promo))}</span></div>` : ""}
+        ${state.creditVoucher?.balance ? `<div class="row"><span class="label">Credit voucher balance used</span><span>-${money(Math.min(Number(state.creditVoucher.balance),Math.max(0,cartTotal()-promoDiscountAmount(state.promo))))}</span></div>` : ""}
         ${partnerPricingIsUsed() ? `<div class="row"><span class="label">${escapeHtml(state.partner.name)} member perk</span><span>-${money(partnerCartDiscountAmount())}</span></div>` : ""}
         ${selfDeliveryFee() > 0 ? `<div class="row"><span class="label">${tr("delivery_fee")}</span><span>${money(selfDeliveryFee())}</span></div>` : ""}
         <div class="divider"></div>
@@ -2779,9 +2803,9 @@ function renderCheckoutButtonState() {
 
 function onFormInput(key, value) {
   state.form[key] = value;
-  if (key === "marketingOptIn" && !value) { state.form.birthdayMonth = ""; state.form.birthdayDay = ""; }
+  if (key === "marketingOptIn" && !value) { /* Birthday stays visible, but is saved only with email consent. */ }
   if (state.screen !== "checkout") return;
-  if (key === "marketingOptIn" || key === "birthdayDay") { render(); return; }
+  if (key === "marketingOptIn") { render(); return; }
   if (key === "fulfilmentMethod") {
     // Collection and self delivery render different required fields. Re-render
     // immediately so the selected button, labels and address/collection fields
@@ -2794,12 +2818,6 @@ function onFormInput(key, value) {
   }
   renderCheckoutButtonState();
   if (key === "slotId") render();
-}
-function setBirthdayMonth(value) {
-  state.form.birthdayMonth=value;
-  const month=Number(value), max=month===2?29:[4,6,9,11].includes(month)?30:31;
-  if (Number(state.form.birthdayDay)>max) state.form.birthdayDay="";
-  render();
 }
 function onPickupDateChange(date) {
   state.form.pickupDate = date;
@@ -2891,7 +2909,8 @@ function renderPayment() {
         <div class="hint">${escapeHtml(malaysiaOrder ? tr("payment_scan_tng") : (state.store.payment_instructions || "Scan with your banking app, or PayNow to the account below."))}${(malaysiaOrder ? state.store.show_touchngo_name : state.store.show_paynow_name) === false ? "" : `<br><b>${escapeHtml(paynowName)}</b>`}${(malaysiaOrder ? state.store.show_touchngo_number : state.store.show_paynow_number) === false || !paynowNumber ? "" : `<br>${escapeHtml(paynowNumber)}`}</div>
         ${uploadedQrMode ? `<div class="ref-note" style="color:#A36D1E;"><b>${escapeHtml(malaysiaOrder ? trFormat("pay_exact", { amount: money(order.total) }) : `Pay exactly ${money(order.total)}.`)}</b><br>${escapeHtml(malaysiaOrder ? tr("payment_exact_tng") : `Please enter this exact amount in ${paymentName} before confirming.`)}</div>` : `<div class="payment-timer" id="paynow-countdown" aria-live="polite">Please complete payment within ${paymentCountdownText()}.</div><button class="btn-secondary refresh-qr-btn" id="refresh-paynow-qr" ${paymentExpired ? "" : "hidden"} onclick="refreshPayNowQr()">Refresh QR · 15 minutes</button>`}
         <div class="divider"></div>
-        ${state.store.show_payment_order_details === false ? "" : `<div class="row"><span class="label">${escapeHtml(malaysiaOrder ? tr("order") : "Order")}</span><span class="mono">${escapeHtml(order.order_number || order.id || "")}</span></div><div class="row bold"><span class="label">${escapeHtml(malaysiaOrder ? tr("amount") : "Amount")}</span><span>${money(order.total)}</span></div>`}
+        ${state.store.show_payment_order_details === false ? "" : `<div class="row"><span class="label">${escapeHtml(malaysiaOrder ? tr("order") : "Order")}</span><span class="mono">${escapeHtml(order.order_number || order.id || "")}</span></div>${Number(order.credit_voucher_amount||0)>0?`<div class="row"><span>Matcha credit applied</span><span>−${money(order.credit_voucher_amount)}</span></div>`:""}<div class="row bold"><span class="label">${escapeHtml(malaysiaOrder ? tr("amount") : "Amount")}</span><span>${money(order.total)}</span></div>`}
+        ${Number(order.credit_voucher_amount||0)>0&&order.credit_voucher_balance_remaining!=null?`<div class="hint" style="text-align:left">Credit voucher balance remaining: <b>${money(order.credit_voucher_balance_remaining)}</b></div>`:""}
         ${!uploadedQrMode && paynowNumber ? `<div class="ref-note" style="color:var(--matcha);"><b>Payment amount is pre-filled in the QR and cannot be edited.</b></div>` : ""}
         ${order.is_b2b?b2bOrderSummary(order):state.store.show_payment_order_details === false ? "" : `<div class="row"><span class="label">${escapeHtml(malaysiaOrder ? (isDelivery ? tr("fulfilment") : tr("collection_point")) : "Collection point")}</span><span>${escapeHtml(fulfilmentValue)}</span></div>`}
         ${state.store.show_payment_transaction_reference === false ? "" : `<div class="ref-note">${malaysiaOrder ? escapeHtml(trFormat("payment_reference", { order: order.order_number || order.id || "" })) : `Enter <b>${escapeHtml(order.order_number || order.id || "")}</b> as the payment reference.`}</div>`}
@@ -2929,7 +2948,7 @@ function renderConfirmation() {
     <div class="screen center">
       <div class="check-circle">${ICONS.check}</div>
       <div class="display" style="font-size:20px;margin-bottom:4px;">Thanks, ${escapeHtml(String(order.customer_name || "there").trim())}</div>
-      <div class="hint" style="margin-bottom:20px;">${order.is_b2b?escapeHtml(trackingStatus(order).note):"We've received your payment submission and will confirm shortly."}</div>
+      <div class="hint" style="margin-bottom:20px;">${order.is_b2b?escapeHtml(trackingStatus(order).note):order.payment_status==="paid"?"Your order is confirmed and paid with Matcha credit.":"We've received your payment submission and will confirm shortly."}</div>
       ${order.partner_name_snapshot ? `<div class="partner-order-note"><b>${escapeHtml(order.partner_name_snapshot)} × Shizuku Lab</b><br>Member Perk Applied ✓</div>` : ""}
       <div class="code-box">
         <div class="mono code-text">${escapeHtml(order.order_number || order.id || "")}</div>
@@ -2937,8 +2956,9 @@ function renderConfirmation() {
         ${order.is_b2b?b2bOrderSummary(order):`        <div class="row"><span class="label">Pickup</span><span>${escapeHtml(order.collection_date || "")} · ${escapeHtml(order.collection_time || "")}</span></div>
         <div class="row"><span class="label">Collection point</span><span>${escapeHtml(order.collection_point || "—")}</span></div>
 `}
-        <div class="row"><span class="label">Status</span><span>${order.is_b2b?escapeHtml(trackingStatus(order).title):"Payment sent — pending confirmation"}</span></div>
+        <div class="row"><span class="label">Status</span><span>${order.is_b2b?escapeHtml(trackingStatus(order).title):order.payment_status==="paid"?"Paid with credit":"Payment sent — pending confirmation"}</span></div>
         <div class="row"><span class="label">Total</span><span>${money(order.total)}</span></div>
+        ${Number(order.credit_voucher_amount||0)>0?`<div class="row"><span class="label">Matcha credit used</span><span>−${money(order.credit_voucher_amount)}</span></div>${order.credit_voucher_balance_remaining!=null?`<div class="row"><span class="label">Voucher balance left</span><span>${money(order.credit_voucher_balance_remaining)}</span></div>`:""}`:""}
       </div>
       ${state.store.show_customer_receipt === false ? "" : `<button class="primary-btn" style="margin-top:22px;" onclick="setScreen('receipt')">${escapeHtml(order.is_b2b?"Invoice":state.store.receipt_button_text || "View receipt")}</button>`}
       <button class="btn-secondary" style="width:100%;margin-top:10px;" onclick="setScreen('menu')">Back to menu</button>
