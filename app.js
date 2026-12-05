@@ -254,6 +254,7 @@ const state = {
   reviewPortal: { lookup: "", orders: [], selected: null, name: "", rating: 5, text: "", loading: false, message: "", submitted: false },
   orderChat: { messages: [], text: "", loading: false, sending: false, message: "" },
   loyalty: { phone: "", account: null, referral: null, message: "", loading: false },
+  creditVoucherLookup: { lookup: "", vouchers: [], message: "", loading: false, lookupType: "" },
   ritual: { phone: "", passes: [], message: "", loading: false, selectedPassId: null, redemptionMode: false, savedCart: null, idempotencyKey: "", pickupDate: "", slotId: "", collectionPoint: "" },
   partner: null,
   lastOrder: null,
@@ -467,6 +468,7 @@ function customerStoreActions() {
   const actions = [
     partnerFeatureEnabled("track_order") ? `<button type="button" class="customer-store-action" onclick="setScreen('track')"><span><strong>Track order</strong><small>Phone number or order number</small></span><span aria-hidden="true">→</span></button>` : "",
     partnerFeatureEnabled("rewards") ? `<button type="button" class="customer-store-action" onclick="setScreen('loyalty')"><span><strong>Rewards & referrals</strong><small>Use phone number</small></span><span aria-hidden="true">→</span></button>` : "",
+    state.market === "SG" && !state.popupMenu && !partnerModeActive() ? `<button type="button" class="customer-store-action" onclick="setScreen('credit_voucher_balance')"><span><strong>Credit voucher balance</strong><small>Check by phone or voucher number</small></span><span aria-hidden="true">→</span></button>` : "",
   ].filter(Boolean);
   return actions.length ? `<nav class="customer-store-actions" aria-label="Customer tools">${actions.join("")}</nav>` : "";
 }
@@ -1683,6 +1685,27 @@ function setScreen(screen) {
   state.screen = screen;
   render();
 }
+async function findCreditVoucherBalance() {
+  const lookup = String(state.creditVoucherLookup.lookup || "").trim();
+  if (!lookup) { state.creditVoucherLookup.message = "Enter your Singapore phone number or credit voucher number."; render(); return; }
+  state.creditVoucherLookup.loading = true;
+  state.creditVoucherLookup.message = "";
+  state.creditVoucherLookup.vouchers = [];
+  render();
+  const { data, error } = await db.rpc("lookup_shizuku_matcha_credit_voucher_balance", { p_lookup: lookup, p_market_code: state.market });
+  state.creditVoucherLookup.loading = false;
+  if (error) state.creditVoucherLookup.message = "We couldn’t check the balance right now. Please try again shortly.";
+  else {
+    state.creditVoucherLookup.vouchers = Array.isArray(data?.vouchers) ? data.vouchers : [];
+    state.creditVoucherLookup.lookupType = data?.lookup_type || "";
+    state.creditVoucherLookup.message = state.creditVoucherLookup.vouchers.length ? "" : "No active credit voucher was found. Check the number and try again.";
+  }
+  render();
+}
+function renderCreditVoucherBalance() {
+  const lookup = state.creditVoucherLookup;
+  return `${header()}<div class="screen"><button class="back-link" onclick="setScreen('menu')">${ICONS.back} Back to menu</button><div class="display" style="font-size:25px;margin-bottom:6px">Credit voucher balance</div><p class="hint" style="text-align:left;line-height:1.5">Enter the Singapore phone number linked to your vouchers, or a voucher number to check its remaining balance.</p><div class="field"><label for="credit-voucher-lookup">Phone number or voucher number</label><input id="credit-voucher-lookup" value="${escapeHtml(lookup.lookup)}" placeholder="91234567 or MCV…" autocomplete="off" oninput="state.creditVoucherLookup.lookup=this.value"></div><button class="primary-btn" ${lookup.loading?"disabled":""} onclick="findCreditVoucherBalance()">${lookup.loading?"Checking…":"Check balance"}</button>${lookup.message?`<div class="ref-note" role="status">${escapeHtml(lookup.message)}</div>`:""}${lookup.vouchers.length?`<div class="summary-card" style="margin-top:16px"><b>${lookup.lookupType==="phone"?"Your active vouchers":"Voucher balance"}</b>${lookup.vouchers.map(v=>`<div class="row"><span>${escapeHtml(v.code)}<small style="display:block;color:var(--muted)">Expires ${escapeHtml(v.expiry_date||"—")}</small></span><b>${money(v.balance)}</b></div>`).join("")}<div class="hint" style="text-align:left;margin-top:10px">For privacy, phone lookup only shows masked voucher numbers. Enter your full voucher number at checkout to use it.</div></div>`:""}</div>`;
+}
 function setCategory(category) {
   const pageY = window.pageYOffset || document.documentElement.scrollTop || document.body.scrollTop || 0;
   const categoryScroll = document.querySelector(".cats")?.scrollLeft || 0;
@@ -2692,7 +2715,7 @@ function renderCheckoutDiscount(canRefer, f) {
   if (state.popupMenu) return "";
   if (partnerModeActive()) return "";
   const open = state.checkoutDiscountOpen;
-  const hasVoucher = state.market === "SG" && !POPUP_LINK_PRODUCT_IDS && !state.popupMenu && cartB2BType() !== "b2b" && !cartIsRitualPassOnly() && !isMalaysiaSelfDelivery();
+  const hasVoucher = state.market === "SG" && state.store.matcha_credit_voucher_checkout_enabled !== false && !POPUP_LINK_PRODUCT_IDS && !state.popupMenu && cartB2BType() !== "b2b" && !cartIsRitualPassOnly() && !isMalaysiaSelfDelivery();
   const choice = hasVoucher && state.checkoutDiscountChoice === "voucher" ? "voucher" : canRefer ? state.checkoutDiscountChoice : "promo";
   const appliedSummary = state.creditVoucher?.balance
     ? `Credit · −${money(Math.min(Number(state.creditVoucher.balance), Math.max(0, cartTotal()-promoDiscountAmount(state.promo))))}`
@@ -3324,6 +3347,7 @@ function render() {
   else if (state.screen === "confirmation") html = renderConfirmation();
   else if (state.screen === "track") html = renderTrackOrder();
   else if (state.screen === "loyalty") html = renderLoyalty();
+  else if (state.screen === "credit_voucher_balance") html = renderCreditVoucherBalance();
   else if (state.screen === "reviews") html = renderReviewPortal();
   else html = renderMenu();
   app.innerHTML = `${storefrontThemeStyle()}${html}${poweredByFooter()}${renderStorefrontOverlay()}`;
